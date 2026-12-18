@@ -13,8 +13,7 @@ binary is the compiled backend and so has no `--backend` to choose one.
 """
 
 from std.ffi import c_int, external_call
-from std.io import FileDescriptor
-from std.sys import argv, exit
+from std.sys import argv, exit, stderr
 from std.time import perf_counter_ns
 
 
@@ -283,16 +282,15 @@ def report_placement(placement: Placement, options: Options, cells: Int, nanosec
     Elapsed is printed beside the rate because one short problem measures mostly dispatch overhead,
     and a bare cell-update rate would invite reading more into it than it says.
     """
-    var errors = FileDescriptor(2)
     # The index only names something when there is an accelerator for it to name.
     var device = String("gpu:", placement.gpu_id) if placement.device == Device.GPU else String("cpu")
 
     var seconds = Float64(nanoseconds) / 1e9
     var rate = Float64(cells) / seconds / 1e6 if seconds > 0 else 0.0
-    print("  backend:     mojo on ", device, sep="", file=errors)
-    print("  cells:       ", cells, sep="", file=errors)
-    print("  elapsed:     ", rounded(Float64(nanoseconds) / 1e6, 3), " ms", sep="", file=errors)
-    print("  throughput:  ", rounded(rate, 2), " MCUPS", sep="", file=errors)
+    print("  backend:     mojo on ", device, sep="", file=stderr)
+    print("  cells:       ", cells, sep="", file=stderr)
+    print("  elapsed:     ", rounded(Float64(nanoseconds) / 1e6, 3), " ms", sep="", file=stderr)
+    print("  throughput:  ", rounded(rate, 2), " MCUPS", sep="", file=stderr)
 
 
 # endregion Reporting
@@ -329,11 +327,11 @@ def aligned_pair[
 
 def run_align(arguments: List[String], mut options: Options) raises -> Int:
     """Aligns two sequences and prints the report."""
-    if len(arguments) < 2 or arguments[0] == "--help":
-        if len(arguments) > 0 and arguments[0] == "--help":
-            print(USAGE_ALIGN)
-            return 0
-        print(USAGE_ALIGN, file=FileDescriptor(2))
+    if arguments and arguments[0] == "--help":
+        print(USAGE_ALIGN)
+        return 0
+    guard len(arguments) >= 2 else:
+        print(USAGE_ALIGN, file=stderr)
         return 2
 
     var first_text = arguments[0]
@@ -344,7 +342,7 @@ def run_align(arguments: List[String], mut options: Options) raises -> Int:
     var match_score = Optional[Int]()
     var mismatch_score = Optional[Int]()
 
-    var placement = Placement.on_cpu(options.request.threads)
+    var placement: Placement
     var index = 2
     try:
         while index < len(arguments):
@@ -388,7 +386,7 @@ def run_align(arguments: List[String], mut options: Options) raises -> Int:
         # Turning what the flags named into a placement is the tail of reading them.
         placement = placement_of(options.request)
     except refusal:
-        print(String("Error: ", refusal), file=FileDescriptor(2))
+        print(String("Error: ", refusal), file=stderr)
         return refusal.kind.exit_status()
 
     var alphabet = String(DEFAULT_PROTEINS_ALPHABET)
@@ -446,15 +444,15 @@ def run_align(arguments: List[String], mut options: Options) raises -> Int:
 
 def run_fold(arguments: List[String], mut options: Options) raises -> Int:
     """Folds one RNA sequence and prints the report."""
-    if len(arguments) < 1 or arguments[0] == "--help":
-        if len(arguments) > 0:
-            print(USAGE_FOLD)
-            return 0
-        print(USAGE_FOLD, file=FileDescriptor(2))
+    if arguments and arguments[0] == "--help":
+        print(USAGE_FOLD)
+        return 0
+    guard len(arguments) >= 1 else:
+        print(USAGE_FOLD, file=stderr)
         return 2
 
     var sequence_text = arguments[0]
-    var placement = Placement.on_cpu(options.request.threads)
+    var placement: Placement
     var index = 1
     try:
         while index < len(arguments):
@@ -471,7 +469,7 @@ def run_fold(arguments: List[String], mut options: Options) raises -> Int:
         # Turning what the flags named into a placement is the tail of reading them.
         placement = placement_of(options.request)
     except refusal:
-        print(String("Error: ", refusal), file=FileDescriptor(2))
+        print(String("Error: ", refusal), file=stderr)
         return refusal.kind.exit_status()
 
     var started = perf_counter_ns()
@@ -507,11 +505,11 @@ def run_fold(arguments: List[String], mut options: Options) raises -> Int:
 
 def run_cofold(arguments: List[String], mut options: Options) raises -> Int:
     """Aligns and folds two RNA sequences together, and prints the report."""
-    if len(arguments) < 2 or arguments[0] == "--help":
-        if len(arguments) > 0 and arguments[0] == "--help":
-            print(USAGE_COFOLD)
-            return 0
-        print(USAGE_COFOLD, file=FileDescriptor(2))
+    if arguments and arguments[0] == "--help":
+        print(USAGE_COFOLD)
+        return 0
+    guard len(arguments) >= 2 else:
+        print(USAGE_COFOLD, file=stderr)
         return 2
 
     var first_text = arguments[0]
@@ -520,7 +518,7 @@ def run_cofold(arguments: List[String], mut options: Options) raises -> Int:
     var mismatch_score = Int(DEFAULT_SANKOFF_MISMATCH)
     var gap = Int(DEFAULT_SANKOFF_GAP)
 
-    var placement = Placement.on_cpu(options.request.threads)
+    var placement: Placement
     var index = 2
     try:
         while index < len(arguments):
@@ -551,7 +549,7 @@ def run_cofold(arguments: List[String], mut options: Options) raises -> Int:
         # Turning what the flags named into a placement is the tail of reading them.
         placement = placement_of(options.request)
     except refusal:
-        print(String("Error: ", refusal), file=FileDescriptor(2))
+        print(String("Error: ", refusal), file=stderr)
         return refusal.kind.exit_status()
 
     var alphabet = String(DEFAULT_RNA_ALPHABET)
@@ -604,7 +602,7 @@ def main():
     """
     var value = argv()
     if len(value) < 2:
-        print(USAGE, file=FileDescriptor(2))
+        print(USAGE, file=stderr)
         exit(2)
 
     var verb = String(value[1])
@@ -617,7 +615,7 @@ def main():
         verb_arguments.append(String(value[index]))
 
     var options = Options.default()
-    var status = 0
+    var status: Int
     try:
         if verb == "align":
             status = run_align(verb_arguments, options)
@@ -626,11 +624,11 @@ def main():
         elif verb == "cofold":
             status = run_cofold(verb_arguments, options)
         else:
-            print(USAGE, file=FileDescriptor(2))
+            print(USAGE, file=stderr)
             status = 2
     except error:
         # Each verb catches its own usage errors, so whatever reaches here is a refused request.
-        print(String("Error: ", error), file=FileDescriptor(2))
+        print(String("Error: ", error), file=stderr)
         status = 1
     if status != 0:
         exit(status)

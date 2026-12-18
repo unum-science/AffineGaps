@@ -7,7 +7,7 @@ rotating band or an affine gap belongs to `alignment.mojo`, and anything that pr
 belongs to `folding.mojo`.
 """
 
-from std.ffi import c_int, c_size_t, external_call
+from std.ffi import OwnedDLHandle, __fn_type_is_cabi, c_int, c_size_t, external_call
 from std.memory import stack_allocation
 from std.sys.info import CompilationTarget, num_logical_cores, size_of
 
@@ -58,6 +58,7 @@ struct PartnerRange(ImplicitlyCopyable, TrivialRegisterPassable):
     var high: Int
     """One past the run's last entry inside the window."""
 
+
 comptime OPEN_BYTE = Byte(ord("("))
 """Opens a base pair in dot-bracket notation."""
 comptime CLOSE_BYTE = Byte(ord(")"))
@@ -80,7 +81,7 @@ Caps the substitution table staged into shared memory. Thirty-two covers the twe
 spare, and costs one kilobyte per block.
 """
 
-comptime NEGATIVE_INFINITY = Int32.MIN // 4
+comptime NEGATIVE_INFINITY = Int32.min // 4
 
 
 @fieldwise_init
@@ -107,11 +108,11 @@ def hardware_threads() -> Int:
         comptime WORDS = 16
         var mask = stack_allocation[WORDS, UInt64]()
         for index in range(WORDS):
-            mask[index] = 0
+            mask[unsafe_offset=index] = 0
         if Int(external_call["sched_getaffinity", c_int](c_int(0), c_size_t(WORDS * 8), mask)) == 0:
             var total = 0
             for index in range(WORDS):
-                total += Int(mask[index].reduce_bit_count())
+                total += Int(mask[unsafe_offset=index].reduce_bit_count())
             return max(total, 1)
     return max(Int(num_logical_cores()), 1)
 
@@ -161,7 +162,7 @@ struct GpuSpecs(ImplicitlyCopyable, TrivialRegisterPassable):
     var reserved_memory_per_block: Int
     """The slice of that a block may not opt into, which the card reports rather than us guessing."""
     var largest_allocation: Int
-    """The biggest single buffer this device hands out, which is `maxBufferLength` on Metal."""
+    """Single-buffer ceiling in bytes, `maxBufferLength` on Metal or total device memory on CUDA."""
     var streaming_multiprocessors: Int
     """How many multiprocessors a grid has to fill."""
     var max_blocks_per_multiprocessor: Int
@@ -175,9 +176,49 @@ def attribute_or(context: DeviceContext, attribute: DeviceAttribute, fallback: I
     one it does report, and that is what a strip's carry is actually bounded by.
     """
     try:
-        return Int(context.get_attribute(attribute))
+        return Int(context.device().get_attribute(attribute))
     except:
         return fallback
+
+
+def _metal_symbol[
+    Signature: TrivialRegisterPassable
+](ref handle: OwnedDLHandle, name: StaticString) raises -> Signature:
+    comptime assert __fn_type_is_cabi[Signature]()
+    guard case .some(address) = handle.get_symbol[NoneType](name) else:
+        raise Error(String("Missing Metal runtime symbol ", name))
+    return Pointer(to=address).unsafe_bitcast[Signature]()[]
+
+
+def single_allocation_limit(context: DeviceContext) raises -> Int:
+    """MAX reports total memory, but Metal caps each buffer at the selected device's maxBufferLength."""
+    comptime if not CompilationTarget.is_macos():
+        return Int(context.get_memory_info()[1])
+
+    var gpu_id = Int(context.device().id)
+    var metal = OwnedDLHandle("/System/Library/Frameworks/Metal.framework/Metal")
+    var objc = OwnedDLHandle("/usr/lib/libobjc.A.dylib")
+    var copy_devices = _metal_symbol[def() thin abi("C") -> Int](metal, "MTLCopyAllDevices")
+    var selector = _metal_symbol[def(Pointer[Byte, ImmStaticOrigin]) thin abi("C") -> Int](objc, "sel_registerName")
+    var send = _metal_symbol[def(Int, Int) thin abi("C") -> Int](objc, "objc_msgSend")
+    var at_index = _metal_symbol[def(Int, Int, Int) thin abi("C") -> Int](objc, "objc_msgSend")
+    var release = _metal_symbol[def(Int) thin abi("C") -> None](objc, "objc_release")
+
+    comptime count = StaticString("count\0")
+    comptime object_at_index = StaticString("objectAtIndex:\0")
+    comptime max_buffer_length = StaticString("maxBufferLength\0")
+    var devices = copy_devices()
+    guard devices != 0 else:
+        raise Error("Metal could not enumerate devices")
+    try:
+        guard 0 <= gpu_id < send(devices, selector(count.unsafe_ptr())) else:
+            raise Error("Metal device ordinal is out of range")
+        var device = at_index(devices, selector(object_at_index.unsafe_ptr()), gpu_id)
+        return send(device, selector(max_buffer_length.unsafe_ptr()))
+    finally:
+        release(devices)
+        _ = objc^
+        _ = metal^
 
 
 def gpu_specs_fetch(context: DeviceContext) raises -> GpuSpecs:
@@ -186,10 +227,8 @@ def gpu_specs_fetch(context: DeviceContext) raises -> GpuSpecs:
     Each is a live driver call, so they are asked together and once. A missing CUDA-only attribute
     falls back to the per-block shared-memory size, which Metal does report.
     """
-    var per_block = Int(context.get_attribute(DeviceAttribute.MAX_SHARED_MEMORY_PER_BLOCK))
-    var per_multiprocessor = attribute_or(
-        context, DeviceAttribute.MAX_SHARED_MEMORY_PER_MULTIPROCESSOR, per_block
-    )
+    var per_block = Int(context.device().get_attribute(DeviceAttribute.MAX_SHARED_MEMORY_PER_BLOCK))
+    var per_multiprocessor = attribute_or(context, DeviceAttribute.MAX_SHARED_MEMORY_PER_MULTIPROCESSOR, per_block)
     var opt_in = attribute_or(context, DeviceAttribute.MAX_SHARED_MEMORY_PER_BLOCK_OPTIN, per_block)
     var reserved = per_multiprocessor - opt_in
     if reserved < 0:
@@ -197,7 +236,7 @@ def gpu_specs_fetch(context: DeviceContext) raises -> GpuSpecs:
     return GpuSpecs(
         per_multiprocessor,
         reserved,
-        Int(context.max_single_alloc_size()),
+        single_allocation_limit(context),
         attribute_or(context, DeviceAttribute.MULTIPROCESSOR_COUNT, 1),
         attribute_or(context, DeviceAttribute.MAX_BLOCKS_PER_MULTIPROCESSOR, 1),
     )
@@ -206,13 +245,15 @@ def gpu_specs_fetch(context: DeviceContext) raises -> GpuSpecs:
 struct DeviceScope(Copyable, Movable):
     """One accelerator and the specs it reported, so no sweep asks the driver twice."""
 
-    var context: DeviceContext
+    var context: DeviceContext[]
     """Where every sweep is enqueued."""
     var specs: GpuSpecs
     """What that device said about itself, asked when this scope was opened."""
 
     def __init__(out self, gpu_id: Int) raises:
         """Opens the named accelerator and asks it, once, everything routing will need."""
+        guard 0 <= gpu_id < DeviceContext[].number_of_devices() else:
+            raise Error("GPU device ordinal is out of range")
         self.context = DeviceContext(device_id=gpu_id)
         self.specs = gpu_specs_fetch(self.context)
 
@@ -221,8 +262,8 @@ def uniform_matrix(
     alphabet_size: Int, match_score: Int, mismatch_score: Int
 ) raises AffineGapsError -> List[Scalar[SubstitutionDType]]:
     """Diagonal substitution matrix, refusing scores the table cannot hold rather than wrapping."""
-    comptime lowest = Int(Scalar[SubstitutionDType].MIN)
-    comptime highest = Int(Scalar[SubstitutionDType].MAX)
+    comptime lowest = Int(Scalar[SubstitutionDType].min)
+    comptime highest = Int(Scalar[SubstitutionDType].max)
     if match_score < lowest or match_score > highest:
         raise AffineGapsError(ErrorKind.INVALID_SCORING, String("match ", match_score))
     if mismatch_score < lowest or mismatch_score > highest:

@@ -30,7 +30,7 @@ jobs:
             - name: Set Up Pixi
               uses: prefix-dev/setup-pixi@v0.10.1
               with:
-                  pixi-version: v0.62.1
+                  pixi-version: v0.84.1
                   cache: true
             - name: Run the Hooks Over New Commits
               run: .github/scripts/check-commits.sh "${{ github.event.pull_request.base.sha }}"
@@ -66,7 +66,7 @@ jobs:
     # here rather than in `pixi.toml` leaves a developer's own machine detecting its own card, and
     # covers both fleet targets rather than whichever one the runner guessed.
     build_mojo:
-        name: Mojo Compiles (${{ matrix.os }}, ${{ matrix.target }})
+        name: Build Mojo for ${{ matrix.target }} on ${{ matrix.os }}
         needs: hooks
         runs-on: ${{ matrix.os }}
         timeout-minutes: 25
@@ -108,7 +108,7 @@ jobs:
             - name: Set Up Pixi
               uses: prefix-dev/setup-pixi@v0.10.1
               with:
-                  pixi-version: v0.62.1
+                  pixi-version: v0.84.1
                   cache: true
             - name: Build the Extension
               run: pixi run build

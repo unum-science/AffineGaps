@@ -107,17 +107,17 @@ def matrix_from(substitution: PythonObject, alphabet_size: Int) raises -> List[S
     No record at all means the default table. A tabulated record never reaches here, because the
     caller refuses it before the boundary; these kernels carry only the default.
     """
-    var given_match: Optional[Int] = None
-    var given_mismatch: Optional[Int] = None
+    var given_match: Optional[Int]
+    var given_mismatch: Optional[Int]
     try:
         given_match = optional_int(substitution.match)
         given_mismatch = optional_int(substitution.mismatch)
     except:
         return default_proteins_matrix()
     # Both halves or neither: a record carrying only one would otherwise read an empty Optional.
-    if not given_match or not given_mismatch:
+    guard case (.some(match_score), .some(mismatch_score)) = (given_match, given_mismatch) else:
         return default_proteins_matrix()
-    return uniform_matrix(alphabet_size, given_match.value(), given_mismatch.value())
+    return uniform_matrix(alphabet_size, match_score, mismatch_score)
 
 
 def protein_defaults(gaps: PythonObject) raises -> Tuple[String, Int, AffineGapCosts]:
@@ -644,10 +644,10 @@ def gotoh_scores(
 
     var placement = placement_from(requested)
     var scope = DeviceScope(placement.gpu_id)
-    """One context for the whole call, so the band query is not a second accelerator handshake."""
+    # One context for the whole call, so the band query is not a second accelerator handshake.
     var band = band_length(scope.specs)
     var banded = List[Int]()
-    """The strip kernel indexes its carry by the first sequence, so height alone decides."""
+    # The strip kernel indexes its carry by the first sequence, so height alone decides.
     var tiled = List[Int]()
     for index in range(pairs):
         if serving_space(python_length(firsts[index]), band) == Space.BANDED:
@@ -661,14 +661,13 @@ def gotoh_scores(
         for slot in range(len(banded)):
             batch_firsts.append(firsts[banded[slot]])
             batch_seconds.append(seconds[banded[slot]])
-        if requested_mode == AlignmentMode.LOCAL:
-            var scored = gotoh_scores_batch[AlignmentMode.LOCAL](batch_firsts, batch_seconds, substitution, gaps, scope)
-            for slot in range(len(banded)):
-                results[banded[slot]] = scored[slot]
-        else:
-            var scored = gotoh_scores_batch[AlignmentMode.GLOBAL](batch_firsts, batch_seconds, substitution, gaps, scope)
-            for slot in range(len(banded)):
-                results[banded[slot]] = scored[slot]
+        var scored = gotoh_scores_batch[AlignmentMode.LOCAL](
+            batch_firsts, batch_seconds, substitution, gaps, scope
+        ) if requested_mode == AlignmentMode.LOCAL else gotoh_scores_batch[AlignmentMode.GLOBAL](
+            batch_firsts, batch_seconds, substitution, gaps, scope
+        )
+        for slot in range(len(banded)):
+            results[banded[slot]] = scored[slot]
 
     for slot in range(len(tiled)):
         var index = tiled[slot]
@@ -726,7 +725,7 @@ def align_pair_device(
         return needleman_wunsch_gotoh_alignment_linear_gpu(first, second, substitution, gaps, scope, placement)
 
     var lefts = Python().list()
-    """No single-pair device entry exists for the stored traceback, so this is a batch of one."""
+    # No single-pair device entry exists for the stored traceback, so this is a batch of one.
     var rights = Python().list()
     lefts.append(first)
     rights.append(second)
@@ -756,25 +755,22 @@ def gotoh_alignments(
     var pairs = paired_length(firsts, seconds)
 
     var limit = budget if pairs > 1 else min(budget, DEVICE_STORED_CELLS)
-    """A batch of one is a single pair however it arrived, and gets the single pair's crossover."""
+    # A batch of one is a single pair however it arrived, and gets the single pair's crossover.
 
     var results = Python().list()
     for _ in range(pairs):
         results.append(Python().none())
     var placed = List[Bool](length=pairs, fill=False)
-    var band = 0
 
     # One context serves the whole device call, and a host call names no accelerator at all.
     if device == Device.GPU:
         var scope = DeviceScope(placement.gpu_id)
-        band = band_length(scope.specs)
+        var band = band_length(scope.specs)
 
         var batchable = List[Int]()
-        """
-        Both bounds are real and independent: the stored kernel indexes its carry by the first sequence, so a tall
-        pair fails it even when the whole matrix would fit. A pair that fails either one takes the linear path by
-        itself rather than dragging the batch down with it.
-        """
+        # Both bounds are real and independent: the stored kernel indexes its carry by the first sequence, so a tall
+        # pair fails it even when the whole matrix would fit. A pair that fails either one takes the linear path by
+        # itself rather than dragging the batch down with it.
         for index in range(pairs):
             var rows = python_length(firsts[index])
             if rows * python_length(seconds[index]) <= limit and serving_space(rows, band) == Space.BANDED:
@@ -786,20 +782,14 @@ def gotoh_alignments(
             for slot in range(len(batchable)):
                 batch_firsts.append(firsts[batchable[slot]])
                 batch_seconds.append(seconds[batchable[slot]])
-            if requested_mode == AlignmentMode.LOCAL:
-                var aligned = gotoh_alignments_batch[AlignmentMode.LOCAL](
-                    batch_firsts, batch_seconds, substitution, gaps, scope
-                )
-                for slot in range(len(batchable)):
-                    results[batchable[slot]] = aligned[slot]
-                    placed[batchable[slot]] = True
-            else:
-                var aligned = gotoh_alignments_batch[AlignmentMode.GLOBAL](
-                    batch_firsts, batch_seconds, substitution, gaps, scope
-                )
-                for slot in range(len(batchable)):
-                    results[batchable[slot]] = aligned[slot]
-                    placed[batchable[slot]] = True
+            var aligned = gotoh_alignments_batch[AlignmentMode.LOCAL](
+                batch_firsts, batch_seconds, substitution, gaps, scope
+            ) if requested_mode == AlignmentMode.LOCAL else gotoh_alignments_batch[AlignmentMode.GLOBAL](
+                batch_firsts, batch_seconds, substitution, gaps, scope
+            )
+            for slot in range(len(batchable)):
+                results[batchable[slot]] = aligned[slot]
+                placed[batchable[slot]] = True
 
         for index in range(pairs):
             if not placed[index]:

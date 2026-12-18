@@ -202,7 +202,7 @@ Where Mojo ships a toolchain — Linux on x86-64 or ARM, and macOS on Apple sili
 Everywhere else the same command leaves the NumPy reference alone, which answers identically and slower.
 Two optional extras, neither of them required: `numba` accelerates that reference and `color` paints the alignment.
 A checkout builds the binary natively with `pixi run build-cli`, with no Python at run time, and `uvx --from git+https://github.com/unum-science/AffineGaps.git affinegaps` runs it once without installing anything.
-The Mojo kernels build with Mojo 1.1 and MAX 26.6, on Linux and Apple silicon macOS.
+The Mojo kernels build with Mojo 1.3 and MAX 26.8, on Linux and Apple silicon macOS.
 On macOS the GPU kernels use Metal and require macOS 15 or later, Xcode 16 or later, and the Metal toolchain.
 If the toolchain is missing, install it with `xcodebuild -downloadComponent MetalToolchain`.
 A downstream [pixi](https://pixi.sh) project takes the same git dependency through `pixi add --pypi`.

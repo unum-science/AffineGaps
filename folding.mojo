@@ -361,10 +361,8 @@ def interior_energy(
     var reversed_inner = pair_of(
         energy_model, Int(sequence[unsafe_offset=inner_end]), Int(sequence[unsafe_offset=inner_start])
     )
-    """
-    The loop sees the inner helix from outside, so that pair is read reversed, the same way the dangle tables are
-    indexed.
-    """
+    # The loop sees the inner helix from outside, so that pair is read reversed, the same way the dangle tables are
+    # indexed.
     var inner_mismatch = energy_model[
         unsafe_offset=MISMATCH_INTERNAL_OFFSET
         + reversed_inner * RNA_MISMATCH_PAIRS
@@ -691,7 +689,7 @@ corner keeps the thread mapping a division rather than a search.
 
 @always_inline
 def block_min(
-    warp_totals: Pointer[Scalar[EnergyDType], MutUntrackedOrigin, address_space=AddressSpace.SHARED], best: Int32
+    warp_totals: Pointer[Scalar[EnergyDType], MutUntrackedOrigin, address_space=AddressSpace.shared], best: Int32
 ) -> Int32:
     """Block-wide minimum in two stages, left in every thread so the caller needs no second barrier.
 
@@ -729,7 +727,7 @@ def paired_kernel(
         return
     var end = start + window - 1
     var here = cell_index(start, window, sequence_length)
-    var warp_totals = stack_allocation[WARPS_PER_BLOCK, Scalar[EnergyDType], address_space=AddressSpace.SHARED]()
+    var warp_totals = stack_allocation[WARPS_PER_BLOCK, Scalar[EnergyDType], address_space=AddressSpace.shared]()
 
     var pair = pair_of(energy_model, Int(sequence[unsafe_offset=start]), Int(sequence[unsafe_offset=end]))
     if not is_pair(pair) or window < MIN_PAIRED_WINDOW:
@@ -801,7 +799,7 @@ def branching_kernel(
     var end = start + window - 1
     var here = cell_index(start, window, sequence_length)
     var filling = unenclosed_table(Int(block_idx.y))
-    var warp_totals = stack_allocation[WARPS_PER_BLOCK, Scalar[EnergyDType], address_space=AddressSpace.SHARED]()
+    var warp_totals = stack_allocation[WARPS_PER_BLOCK, Scalar[EnergyDType], address_space=AddressSpace.shared]()
 
     # `exterior` holds one live cell per window, at the start whose end is the sequence's last.
     if filling == TableName.EXTERIOR and start != sequence_length - window:

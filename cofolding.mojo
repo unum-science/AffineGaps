@@ -442,7 +442,7 @@ def check_cell_range(
     var widest_pair = 0
     for index in range(len(pairs)):
         widest_pair = max(widest_pair, Int(abs(Int32(pairs[index]))))
-    if (shape.rows + shape.columns) * (widest_column + widest_pair) > Int(Scalar[CellDType].MAX):
+    if (shape.rows + shape.columns) * (widest_column + widest_pair) > Int(Scalar[CellDType].max):
         raise AffineGapsError(ErrorKind.INVALID_SCORING, "Sankoff scoring overflows a table cell")
 
 
@@ -582,10 +582,8 @@ def cofold_anti_diagonal_kernel(
 
     var low = 0
     var high = span
-    """
-    Which window length owns this cell, by bisecting the layer's cumulative counts. The lengths run
-    to a few hundred, so this is a handful of loads every lane of the warp makes together.
-    """
+    # Which window length owns this cell, by bisecting the layer's cumulative counts. The lengths run
+    # to a few hundred, so this is a handful of loads every lane of the warp makes together.
     while low + 1 < high:
         var middle = (low + high) // 2
         if Int(offsets[unsafe_offset=base + middle]) <= cell:
@@ -616,10 +614,8 @@ def cofold_anti_diagonal_kernel(
     var head_first = heads.first
     var head_second = heads.second
     var best = NEGATIVE_INFINITY
-    """
-    Lane zero owns the three head cases, so only it pays for their reads. Every other lane goes straight to its slice
-    of the pairing scan.
-    """
+    # Lane zero owns the three head cases, so only it pays for their reads. Every other lane goes straight to its slice
+    # of the pairing scan.
     if lane == 0:
         var neighbours = read_neighbours(table, windows, shape)
         best = neighbours_best(neighbours, heads.substitution, scoring)
@@ -720,10 +716,8 @@ def device_cofold_table(
 
     # The copy overwrites every byte, so filling this first is a memset of the whole footprint.
     var table = List[Scalar[CellDType]](unsafe_uninit_length=cells)
-    """
-    The whole table comes back because the traceback walks arbitrary cells of it. Copying element by element costs
-    more than the sweep at any interesting size, so this is one move.
-    """
+    # The whole table comes back because the traceback walks arbitrary cells of it. Copying element by element costs
+    # more than the sweep at any interesting size, so this is one move.
     scope.context.enqueue_copy(table.unsafe_ptr(), table_buffer)
     scope.context.synchronize()
     return table^

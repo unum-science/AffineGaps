@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 requires = [
   "hatchling",
   "packaging",
-  "max>=26.6,<27; (sys_platform == 'linux' and platform_machine in 'x86_64 aarch64') or (sys_platform == 'darwin' and platform_machine == 'arm64')",
+  "max>=26.8,<26.9; (sys_platform == 'linux' and platform_machine in 'x86_64 aarch64') or (sys_platform == 'darwin' and platform_machine == 'arm64')",
   "patchelf>=0.17; sys_platform == 'linux'",
 ]
 

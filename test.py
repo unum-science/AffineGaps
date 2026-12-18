@@ -691,6 +691,16 @@ def test_alignment_linear_space_matches_stored(compiled_backend, mode: str, scor
 
 
 @pytest.mark.parametrize("mode", MODES)
+def test_alignment_linear_space_insertion_at_split(compiled_backend, mode: str, monkeypatch):
+    """A long insertion at the first Hirschberg cut pays one opening in either sweep direction."""
+    monkeypatch.setattr(affinegaps, "_STORED_MATRIX_BUDGET", 0)
+    left, right = "A" * 48, "C" * 48
+    second = left + "W" * 37 + right
+    aligned = MODES[mode].align(left + right, second, **SCORING, **compiled_backend)
+    assert aligned == (left + "-" * 37 + right, second, 96 * 5 - 20 - 36)
+
+
+@pytest.mark.parametrize("mode", MODES)
 def test_alignment_linear_space_beats_the_stored_limit(compiled_backend, mode: str, monkeypatch):
     """Linear space must carry a pair far past what a stored matrix could hold."""
     monkeypatch.setattr(affinegaps, "_STORED_MATRIX_BUDGET", 0)
@@ -1726,11 +1736,7 @@ def test_scoring_flags_reach_the_recurrence(run_cli):
     named = ["--match", "2", "--mismatch", "-1"]
     _, printed, _ = run_cli(["align", "GIVEQ", "HSQGT", *named, "--format", "json"])
     assert json.loads(printed)["score"] == needleman_wunsch_gotoh_score(
-        "GIVEQ",
-        "HSQGT",
-        substitution=UniformSubstitutionCosts(2, -1),
-        gaps=AffineGapCosts(),
-        backend="python",
+        "GIVEQ", "HSQGT", substitution=UniformSubstitutionCosts(2, -1), gaps=AffineGapCosts(), backend="python"
     )
 
 

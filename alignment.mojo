@@ -224,10 +224,7 @@ def default_proteins_matrix() -> List[Scalar[SubstitutionDType]]:
     `translate` never produces.
     """
     var table = materialize[BLOSUM62_SCALED]()
-    var matrix = List[Scalar[SubstitutionDType]](capacity=PROTEINS_TABLE_CELLS)
-    for index in range(PROTEINS_TABLE_CELLS):
-        matrix.append(table[index])
-    return matrix^
+    return List[Scalar[SubstitutionDType]](Span(table))
 
 
 @fieldwise_init
@@ -438,7 +435,6 @@ def serial_score[
     var scores_row = List[Int32](length=columns + 1, fill=Int32(0))
     var deletes_above = List[Int32](length=columns + 1, fill=Int32(0))
     var deletes_row = List[Int32](length=columns + 1, fill=Int32(0))
-    var inserts_row = List[Int32](length=columns + 1, fill=Int32(0))
 
     scores_above[0] = 0
     for column in range(1, columns + 1):
@@ -455,7 +451,7 @@ def serial_score[
             scores_row[0] = scoring.open + Int32(row - 1) * scoring.extend
         else:
             scores_row[0] = 0
-        inserts_row[0] = scores_row[0] + scoring.open + scoring.extend
+        var insertion = scores_row[0] + scoring.open + scoring.extend
 
         for column in range(1, columns + 1):
             var substitution = Int32(substitutions[Int(first[row - 1]) * alphabet_size + Int(second[column - 1])])
@@ -464,7 +460,7 @@ def serial_score[
                 scores_above[column],
                 deletes_above[column],
                 scores_row[column - 1],
-                inserts_row[column - 1],
+                insertion,
                 substitution,
                 scoring,
             )
@@ -472,7 +468,7 @@ def serial_score[
                 best = max(best, cell.score)
             scores_row[column] = cell.score
             deletes_row[column] = cell.deletion
-            inserts_row[column] = cell.insertion
+            insertion = cell.insertion
 
         swap(scores_above, scores_row)
         swap(deletes_above, deletes_row)
@@ -500,7 +496,7 @@ def serial_align[
     var scores = List[Int32](unsafe_uninit_length=cells)
     var deletes = List[Int32](unsafe_uninit_length=cells)
     var inserts = List[Int32](unsafe_uninit_length=cells)
-    """The sweep writes every interior cell, and the two borders below are what the walk reads beyond them."""
+    # The sweep writes every interior cell, and the two borders below are what the walk reads beyond them.
 
     scores[0] = 0
     deletes[0] = 0
@@ -615,10 +611,8 @@ def reconstruct(
             Cell(scores[here - 1], deletes[here - 1], inserts[here - 1]),
             scoring,
         )
-        """
-        `mode` is a runtime argument here, and only the local walk below reads `reach`, so the flag is always computed
-        and always gated at the point of use.
-        """
+        # `mode` is a runtime argument here, and only the local walk below reads `reach`, so the flag is always computed
+        # and always gated at the point of use.
         if mode == AlignmentMode.LOCAL and state == Layer.ALIGNING:
             if decision.reach() == PathReach.ENDS_HERE:
                 break
@@ -685,7 +679,7 @@ struct Frame(Copyable, Movable, TrivialRegisterPassable):
 
 
 struct SweepBands(Movable):
-    """The five row bands a linear-space sweep writes, sized for the widest frame it will see.
+    """The four row bands a linear-space sweep writes, sized for the widest frame it will see.
 
     One recursion reuses the same bands for every frame, and a sweep writes each entry before it
     reads it, so nothing here is filled at construction.
@@ -699,15 +693,12 @@ struct SweepBands(Movable):
     """Score layer of the row being computed."""
     var deletes_row: List[Int32]
     """Deletion layer of that row."""
-    var inserts_row: List[Int32]
-    """Insertion layer of that row."""
 
     def __init__(out self, columns: Int):
         self.scores_above = List[Int32](unsafe_uninit_length=columns + 1)
         self.deletes_above = List[Int32](unsafe_uninit_length=columns + 1)
         self.scores_row = List[Int32](unsafe_uninit_length=columns + 1)
         self.deletes_row = List[Int32](unsafe_uninit_length=columns + 1)
-        self.inserts_row = List[Int32](unsafe_uninit_length=columns + 1)
 
 
 def sweep_bands[
@@ -749,7 +740,7 @@ def sweep_bands[
         else:
             bands.scores_row[0] = scoring.open + Int32(row - 1) * scoring.extend
         bands.deletes_row[0] = bands.scores_row[0]
-        bands.inserts_row[0] = bands.scores_row[0] + scoring.open + scoring.extend
+        var insertion = bands.scores_row[0] + scoring.open + scoring.extend
 
         comptime reversed_order = half == SweepHalf.REVERSE
         var first_index = first_to - row if reversed_order else first_from + row - 1
@@ -761,13 +752,13 @@ def sweep_bands[
                 bands.scores_above[column],
                 bands.deletes_above[column],
                 bands.scores_row[column - 1],
-                bands.inserts_row[column - 1],
+                insertion,
                 substitution,
                 scoring,
             )
             bands.scores_row[column] = cell.score
             bands.deletes_row[column] = cell.deletion
-            bands.inserts_row[column] = cell.insertion
+            insertion = cell.insertion
 
         swap(bands.scores_above, bands.scores_row)
         swap(bands.deletes_above, bands.deletes_row)
@@ -805,7 +796,7 @@ def solve_rectangle(
     var scores = List[Int32](unsafe_uninit_length=cells)
     var deletes = List[Int32](unsafe_uninit_length=cells)
     var inserts = List[Int32](unsafe_uninit_length=cells)
-    """The sweep writes every interior cell, and the top row below is the only border either pass reads."""
+    # The sweep writes every interior cell, and the top row below is the only border either pass reads.
 
     scores[0] = 0
     deletes[0] = 0
@@ -979,7 +970,7 @@ def serial_hirschberg(
     var reverse_scores = List[Int32](length=columns + 1, fill=Int32(0))
     var reverse_deletes = List[Int32](length=columns + 1, fill=Int32(0))
     var bands = SweepBands(columns)
-    """No frame is wider than the window, so one set of bands serves the whole recursion."""
+    # No frame is wider than the window, so one set of bands serves the whole recursion.
 
     while len(frames) > 0:
         var frame = frames.pop()
@@ -1037,12 +1028,10 @@ def serial_hirschberg(
         var best_gapped_column = join.gapped_column
 
         var crosses_in_a_gap = best_gapped > best_plain
-        """
-        Either the path crosses the cut in the aligning layer, or it crosses inside a deletion run. Both are ordinary,
-        and the second is what the boundary flags exist to carry: the two halves each charged an opening for their
-        part of the run, the refund removes one, and both children are told the run is already open at the edge they
-        share.
-        """
+        # Either the path crosses the cut in the aligning layer, or it crosses inside a deletion run. Both are ordinary,
+        # and the second is what the boundary flags exist to carry: the two halves each charged an opening for their
+        # part of the run, the refund removes one, and both children are told the run is already open at the edge they
+        # share.
         var crossing = second_from + (best_gapped_column if crosses_in_a_gap else best_plain_column)
         var shared_edge = GapRun.EXTENDS if crosses_in_a_gap else GapRun.OPENS
         # Lower half first, so the upper half pops first and the two row ranges tile in order.
@@ -1156,8 +1145,7 @@ def serial_local_extremum[
     var deletes_above = List[Int32](unsafe_uninit_length=second_to + 1)
     var scores_row = List[Int32](unsafe_uninit_length=second_to + 1)
     var deletes_row = List[Int32](unsafe_uninit_length=second_to + 1)
-    var inserts_row = List[Int32](unsafe_uninit_length=second_to + 1)
-    """Each row writes every entry it reads, and the top row below is the only border."""
+    # Each row writes every entry it reads, and the top row below is the only border.
 
     scores_above[0] = 0
     for column in range(1, second_to + 1):
@@ -1170,7 +1158,7 @@ def serial_local_extremum[
 
     for row in range(1, first_to + 1):
         scores_row[0] = 0
-        inserts_row[0] = scoring.open + scoring.extend
+        var insertion = scoring.open + scoring.extend
         comptime reversed_order = half == SweepHalf.REVERSE
         var first_index = first_to - row if reversed_order else row - 1
         for column in range(1, second_to + 1):
@@ -1181,13 +1169,13 @@ def serial_local_extremum[
                 scores_above[column],
                 deletes_above[column],
                 scores_row[column - 1],
-                inserts_row[column - 1],
+                insertion,
                 substitution,
                 scoring,
             )
             scores_row[column] = cell.score
             deletes_row[column] = cell.deletion
-            inserts_row[column] = cell.insertion
+            insertion = cell.insertion
             if cell.score > best:
                 best = cell.score
                 best_row = row
@@ -1206,8 +1194,8 @@ def serial_local_extremum[
 
 @always_inline
 def block_argmax(
-    scores: Pointer[Scalar[ScoreDType], MutUntrackedOrigin, address_space=AddressSpace.SHARED],
-    places: Pointer[Scalar[DType.int64], MutUntrackedOrigin, address_space=AddressSpace.SHARED],
+    scores: Pointer[Scalar[ScoreDType], MutUntrackedOrigin, address_space=AddressSpace.shared],
+    places: Pointer[Scalar[DType.int64], MutUntrackedOrigin, address_space=AddressSpace.shared],
     best: Int32,
     best_place: Int64,
 ):
@@ -1263,7 +1251,7 @@ def device_scores[
         raise AffineGapsError(ErrorKind.ALPHABET_TOO_LARGE, "substitution table")
 
     var longest_first = 0
-    """The bands are indexed by row, so one launch only needs the longest first sequence it carries."""
+    # The bands are indexed by row, so one launch only needs the longest first sequence it carries.
     for pair in range(pairs):
         longest_first = max(longest_first, Int(offsets[2 * pair + 1]) - Int(offsets[2 * pair]))
     var band_stride = longest_first + 1
@@ -1274,7 +1262,7 @@ def device_scores[
     var substitutions_buffer = upload(scope, substitutions)
     var results_buffer = zeroed[ScoreDType](scope, pairs)
     var unused_symbols = allocate[SymbolDType](scope, 1)
-    """A discarding sweep never reads or writes these, but the one kernel still names them."""
+    # A discarding sweep never reads or writes these, but the one kernel still names them.
     var unused_changes = allocate[ChangeDType](scope, 1)
     var unused_offsets = zeroed[DType.int64](scope, 1)
     var unused_lengths = zeroed[ScoreDType](scope, 1)
@@ -1283,10 +1271,8 @@ def device_scores[
         carry_cells = CARRY_LAYERS * max(pairs, 1) * band_stride
     var global_carry = allocate[ScoreDType](scope, carry_cells)
     var nowhere = unused_symbols.unsafe_ptr().unsafe_origin_cast[MutAnyOrigin]()
-    """
-    One placeholder fills every symbol slot. The origin cast is what lets it appear more than once in a launch, and it
-    is sound because a discarding sweep reads none of them.
-    """
+    # One placeholder fills every symbol slot. The origin cast is what lets it appear more than once in a launch, and it
+    # is sound because a discarding sweep reads none of them.
 
     comptime if TARGET_CARRY == CarryKind.SHARED:
         scope.context.enqueue_function[strip_pair_kernel[mode, Recording.DISCARDED, CarryKind.SHARED]](
@@ -1386,16 +1372,14 @@ def strip_pair_kernel[
     var strip_span = (rows + STRIP_LANES) * STRIP_LANES
 
     var table = stack_allocation[
-        MAX_ALPHABET_SIZE * MAX_ALPHABET_SIZE, Scalar[SubstitutionDType], address_space=AddressSpace.SHARED
+        MAX_ALPHABET_SIZE * MAX_ALPHABET_SIZE, Scalar[SubstitutionDType], address_space=AddressSpace.shared
     ]()
     for index in range(Int(thread_idx.x), width * width, Int(block_dim.x)):
         table[unsafe_offset=index] = substitutions[unsafe_offset=index]
 
-    var reported = stack_allocation[1, Scalar[ScoreDType], address_space=AddressSpace.SHARED]()
-    """
-    The bottom-right cell belongs to whichever lane owns the last column, and the walk runs on lane zero, so the
-    global answer crosses the warp through one shared word.
-    """
+    var reported = stack_allocation[1, Scalar[ScoreDType], address_space=AddressSpace.shared]()
+    # The bottom-right cell belongs to whichever lane owns the last column, and the walk runs on lane zero, so the
+    # global answer crosses the warp through one shared word.
     if thread_idx.x == 0:
         var span = rows + columns
         comptime if mode == AlignmentMode.GLOBAL:
@@ -1406,7 +1390,7 @@ def strip_pair_kernel[
     var carry_region = Int(block_idx.x) * Int(carry_stride) * CARRY_LAYERS
     comptime if carry_kind == CarryKind.SHARED:
         var shared_carry = external_memory[
-            Scalar[ScoreDType], address_space=AddressSpace.SHARED, alignment=16, name="carry"
+            Scalar[ScoreDType], address_space=AddressSpace.shared, alignment=16, name="carry"
         ]()
         for index in range(Int(thread_idx.x), rows + 1, Int(block_dim.x)):
             var border = Int32(0)
@@ -1420,7 +1404,9 @@ def strip_pair_kernel[
             comptime if mode == AlignmentMode.GLOBAL:
                 border = 0 if index == 0 else scoring.open + Int32(index - 1) * scoring.extend
             global_carry[unsafe_offset=carry_region + index] = border
-            global_carry[unsafe_offset=carry_region + Int(carry_stride) + index] = border + scoring.open + scoring.extend
+            global_carry[unsafe_offset=carry_region + Int(carry_stride) + index] = (
+                border + scoring.open + scoring.extend
+            )
     barrier()
 
     var best = Int32(0)
@@ -1461,7 +1447,7 @@ def strip_pair_kernel[
                 var here = min(max(row, 0), rows)
                 comptime if carry_kind == CarryKind.SHARED:
                     var shared_carry = external_memory[
-                        Scalar[ScoreDType], address_space=AddressSpace.SHARED, alignment=16, name="carry"
+                        Scalar[ScoreDType], address_space=AddressSpace.shared, alignment=16, name="carry"
                     ]()
                     left_score = shared_carry[unsafe_offset=here]
                     left_insertion = shared_carry[unsafe_offset=Int(carry_stride) + here]
@@ -1496,7 +1482,7 @@ def strip_pair_kernel[
                             Cell(running_score, 0, running_insertion),
                             scoring,
                         )
-                        """Both neighbours the decision needs are still in registers, unread."""
+                        # Both neighbours the decision needs are still in registers, unread.
                         packed |= decision.nibble() << UInt32(4 * column_slot)
                     above_left = scores[column_slot]
                     scores[column_slot] = computed.score
@@ -1518,7 +1504,7 @@ def strip_pair_kernel[
                 if lane == STRIP_LANES - 1 and owned > 0:
                     comptime if carry_kind == CarryKind.SHARED:
                         var shared_carry = external_memory[
-                            Scalar[ScoreDType], address_space=AddressSpace.SHARED, alignment=16, name="carry"
+                            Scalar[ScoreDType], address_space=AddressSpace.shared, alignment=16, name="carry"
                         ]()
                         shared_carry[unsafe_offset=row] = scores[STRIP_COLUMNS - 1]
                         shared_carry[unsafe_offset=Int(carry_stride) + row] = running_insertion
@@ -1754,7 +1740,7 @@ def device_hirschberg(
     Mojo does not expose.
     """
     var rows = len(first)
-    """The second sequence is staged after the first, so its indices carry that offset."""
+    # The second sequence is staged after the first, so its indices carry that offset.
     path_columns[window_first_to] = Int32(window_second_to)
 
     var frames = List[Frame]()
@@ -1860,11 +1846,9 @@ def device_hirschberg(
                 var best_gapped = host[index * 4 + 2]
                 var best_gapped_column = Int(host[index * 4 + 3])
                 var crosses_in_a_gap = best_gapped > best_plain
-                """
-                Either the path crosses in the aligning layer, or inside a deletion run. Both are ordinary; the second
-                is what the boundary flags carry, since the two halves each charged an opening and the refund removes
-                one.
-                """
+                # Either the path crosses in the aligning layer, or inside a deletion run. Both are ordinary; the second
+                # is what the boundary flags carry, since the two halves each charged an opening and the refund removes
+                # one.
                 var crossing = frame.second_from + (best_gapped_column if crosses_in_a_gap else best_plain_column)
                 var shared_edge = GapRun.EXTENDS if crosses_in_a_gap else GapRun.OPENS
                 children.append(Frame(frame.first_from, split, frame.second_from, crossing, frame.top, shared_edge))
@@ -2042,10 +2026,8 @@ def tiled_sweep_kernel[
     comptime local = mode == AlignmentMode.LOCAL
     var tile_height = Int(sweep.tile_height)
     var corner_rows = tile_rows_count + 1
-    """
-    A corner is written on one tile-anti-diagonal and read on the next but one, by exactly one tile, so three rotating
-    buffers of one entry per tile row hold every live corner at once.
-    """
+    # A corner is written on one tile-anti-diagonal and read on the next but one, by exactly one tile, so three rotating
+    # buffers of one entry per tile row hold every live corner at once.
     var slot = Int(block_idx.x)
 
     var tile_row_low = Int(tile_anti_diagonal) - min(Int(tile_anti_diagonal), tile_columns_count - 1)
@@ -2070,18 +2052,16 @@ def tiled_sweep_kernel[
     var top_deletes = reverse_deletes if reversed_order else forward_deletes
 
     var table = stack_allocation[
-        MAX_ALPHABET_SIZE * MAX_ALPHABET_SIZE, Scalar[SubstitutionDType], address_space=AddressSpace.SHARED
+        MAX_ALPHABET_SIZE * MAX_ALPHABET_SIZE, Scalar[SubstitutionDType], address_space=AddressSpace.shared
     ]()
     for index in range(Int(thread_idx.x), width * width, Int(block_dim.x)):
         table[unsafe_offset=index] = substitutions[unsafe_offset=index]
 
-    var edge_scores = stack_allocation[TILE_SIDE, Scalar[ScoreDType], address_space=AddressSpace.SHARED]()
-    """
-    The tile's left column, staged once by the whole warp. Lane zero consumes one entry per anti-diagonal, and a
-    global load there would sit on the dependency chain that feeds every shuffle. Staging also decouples the read of the
-    neighbour's frontier from this tile's write of its own, which land in the same slots.
-    """
-    var edge_inserts = stack_allocation[TILE_SIDE, Scalar[ScoreDType], address_space=AddressSpace.SHARED]()
+    var edge_scores = stack_allocation[TILE_SIDE, Scalar[ScoreDType], address_space=AddressSpace.shared]()
+    # The tile's left column, staged once by the whole warp. Lane zero consumes one entry per anti-diagonal, and a
+    # global load there would sit on the dependency chain that feeds every shuffle. Staging also decouples the read of the
+    # neighbour's frontier from this tile's write of its own, which land in the same slots.
+    var edge_inserts = stack_allocation[TILE_SIDE, Scalar[ScoreDType], address_space=AddressSpace.shared]()
     for index in range(Int(thread_idx.x), height, Int(block_dim.x)):
         var row = row_begin + index + 1
         if column_begin == 0:
@@ -2094,10 +2074,8 @@ def tiled_sweep_kernel[
     barrier()
 
     var symbols = Array[Int32, STRIP_COLUMNS](fill=0)
-    """
-    The tile's top row, for the columns this lane owns. Outside the matrix it is the affine ramp, or zero for a local
-    sweep; inside it is whatever the tile above left behind.
-    """
+    # The tile's top row, for the columns this lane owns. Outside the matrix it is the affine ramp, or zero for a local
+    # sweep; inside it is whatever the tile above left behind.
     var scores = Array[Int32, STRIP_COLUMNS](fill=0)
     var deletions = Array[Int32, STRIP_COLUMNS](fill=0)
     comptime for column_slot in range(STRIP_COLUMNS):
@@ -2118,10 +2096,8 @@ def tiled_sweep_kernel[
     var edge_insertion = edge_score + open + extend
 
     var above_left_carry = Int32(0)
-    """
-    The cell above and to the left of this lane's first one. For lane zero that is the tile's own corner; for every
-    other lane it is a cell of the top row.
-    """
+    # The cell above and to the left of this lane's first one. For lane zero that is the tile's own corner; for every
+    # other lane it is a cell of the top row.
     if lane == 0:
         if local and (row_begin == 0 or column_begin == 0):
             above_left_carry = 0
@@ -2228,7 +2204,7 @@ def tiled_sweep_kernel[
             span *= 2
         if thread_idx.x == 0:
             var held = block_best[unsafe_offset=slot]
-            """One launch per tile-anti-diagonal, so this slot accumulates rather than replaces."""
+            # One launch per tile-anti-diagonal, so this slot accumulates rather than replaces.
             if beats(best_cell, best_at, held, block_place[unsafe_offset=slot]):
                 block_best[unsafe_offset=slot] = best_cell
                 block_place[unsafe_offset=slot] = best_at
@@ -2297,14 +2273,12 @@ def device_sweep_buffers(
     var left_span = 5 * rows + 32
     var tile_columns_count = ceildiv(columns, TILE_SIDE) + 2
     var corner_span = 3 * ceildiv(rows, MIN_TILE_HEIGHT) + 6 * rows + 32
-    """
-    Square-in-count tiling makes a sweep's tile grid as wide as it is tall, and a level's frames partition the
-    columns, so the corner arrays of one level are bounded by twice the square of the full column count. Three
-    rotating buffers per sweep, each one entry per tile row. Linear in sequence length, where the full tile grid was
-    quadratic and overflowed its own int32 plan field.
-    """
+    # Square-in-count tiling makes a sweep's tile grid as wide as it is tall, and a level's frames partition the
+    # columns, so the corner arrays of one level are bounded by twice the square of the full column count. Three
+    # rotating buffers per sweep, each one entry per tile row. Linear in sequence length, where the full tile grid was
+    # quadratic and overflowed its own int32 plan field.
     var block_slots = min(ceildiv(rows, MIN_TILE_HEIGHT), tile_columns_count) + 4
-    """Only a local scan writes here, and that is one sweep, so the grid is one tile-diagonal wide."""
+    # Only a local scan writes here, and that is one sweep, so the grid is one tile-diagonal wide.
     var buffers = SweepBuffers(
         allocate[SymbolDType](scope, max(rows + columns, 1)),
         allocate[SubstitutionDType](scope, len(substitutions)),
@@ -2347,10 +2321,10 @@ def crossing_kernel(
     var reverse_base = Int(joins[unsafe_offset=split * 3 + 1])
     var span = Int(joins[unsafe_offset=split * 3 + 2])
 
-    var plain_scores = stack_allocation[THREADS_PER_BLOCK, Scalar[ScoreDType], address_space=AddressSpace.SHARED]()
-    var plain_places = stack_allocation[THREADS_PER_BLOCK, Scalar[DType.int64], address_space=AddressSpace.SHARED]()
-    var gapped_scores = stack_allocation[THREADS_PER_BLOCK, Scalar[ScoreDType], address_space=AddressSpace.SHARED]()
-    var gapped_places = stack_allocation[THREADS_PER_BLOCK, Scalar[DType.int64], address_space=AddressSpace.SHARED]()
+    var plain_scores = stack_allocation[THREADS_PER_BLOCK, Scalar[ScoreDType], address_space=AddressSpace.shared]()
+    var plain_places = stack_allocation[THREADS_PER_BLOCK, Scalar[DType.int64], address_space=AddressSpace.shared]()
+    var gapped_scores = stack_allocation[THREADS_PER_BLOCK, Scalar[ScoreDType], address_space=AddressSpace.shared]()
+    var gapped_places = stack_allocation[THREADS_PER_BLOCK, Scalar[DType.int64], address_space=AddressSpace.shared]()
 
     var best_plain = NEGATIVE_INFINITY
     var best_plain_column = Int64(0)
@@ -2477,7 +2451,7 @@ def device_sweep_level[
         return
 
     var target_tiles = target_tiles_for(scope.specs)
-    var plan = List[SweepPlan]()
+    var plan = List[SweepPlan](capacity=len(sweeps))
     var widest_tiles = 1
     var deepest = 0
     var corner_base = 0
@@ -2519,15 +2493,9 @@ def device_sweep_level[
             ),
         )
 
-    var words = List[Scalar[PlanDType]](unsafe_uninit_length=len(plan) * PLAN_WORDS)
-    """The plan crosses to the device as raw words, because a kernel takes a pointer, not a `List`.
-
-    Every word below is written, so filling first would be a memset immediately overwritten.
-    """
-    var source = plan.unsafe_ptr().unsafe_bitcast[Scalar[PlanDType]]()
-    for index in range(len(words)):
-        words[index] = source[unsafe_offset=index]
-    var plan_buffer = upload(scope, Span(words))
+    # The plan crosses to the device as raw words, because a kernel takes a pointer, not a `List`.
+    var words = Span(unsafe_ptr=plan.unsafe_ptr().unsafe_bitcast[Scalar[PlanDType]](), length=len(plan) * PLAN_WORDS)
+    var plan_buffer = upload(scope, words)
     for tile_anti_diagonal in range(deepest):
         scope.context.enqueue_function[tiled_sweep_kernel[mode]](
             buffers.sequences.unsafe_ptr(),
@@ -2551,6 +2519,7 @@ def device_sweep_level[
             block_dim=STRIP_LANES,
         )
     scope.context.synchronize()
+    _ = plan^
 
 
 def border_score[mode: AlignmentMode](rows: Int, columns: Int, scoring: AffineGapCosts) -> Int32:
@@ -2632,7 +2601,7 @@ def device_align[
     sequences.extend(first)
     sequences.extend(second)
     var buffers = device_sweep_buffers(scope, rows, columns, Span(sequences), substitutions)
-    """One scratch set for the whole alignment: the local scans and the recursion take it in turn."""
+    # One scratch set for the whole alignment: the local scans and the recursion take it in turn.
 
     comptime if mode == AlignmentMode.GLOBAL:
         device_hirschberg(
@@ -2661,10 +2630,8 @@ def device_align[
     )
 
     var first_row = last_row
-    """
-    A non-positive best means the local alignment is empty, so the walk never runs and the two
-    ends stay where the forward scan left them.
-    """
+    # A non-positive best means the local alignment is empty, so the walk never runs and the two
+    # ends stay where the forward scan left them.
     if score > 0:
         var back_rows, back_columns, _ = device_local_extremum[SweepHalf.REVERSE](
             scope, buffers, rows, last_row, last_column, alphabet_size, scoring
@@ -2714,10 +2681,8 @@ def colorize(first_gapped: String, second_gapped: String) raises AffineGapsError
     comptime painted_column = len(green.as_bytes()) + len(reset.as_bytes()) + 1
     var painted_first = List[Byte](capacity=len(top) * painted_column)
     var painted_second = List[Byte](capacity=len(bottom) * painted_column)
-    """
-    Painted byte by byte into two buffers and turned into strings once, because a column is three
-    escape sequences and a megabase alignment is millions of them.
-    """
+    # Painted byte by byte into two buffers and turned into strings once, because a column is three
+    # escape sequences and a megabase alignment is millions of them.
     for index in range(len(top)):
         var color = red
         if top[index] == bottom[index] and top[index] != GAP_BYTE:
